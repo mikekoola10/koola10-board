@@ -145,12 +145,17 @@ function Dashboard() {
     return () => clearInterval(id);
   }, [fetchAll]);
 
-  const today = new Date().toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
+  const [today, setToday] = useState("");
+  useEffect(() => {
+    setToday(
+      new Date().toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      }),
+    );
+  }, []);
 
   const runMonitor = async (eco: Eco) => {
     setActionMsg(`Running ${BACKENDS[eco].name} monitor…`);
