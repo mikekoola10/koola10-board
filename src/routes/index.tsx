@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { RefreshCw, Activity, Zap, AlertCircle, CheckCircle2 } from "lucide-react";
 import { NovaChat } from "@/components/NovaChat";
 import { toast } from "sonner";
+import { CoachingSection } from "@/components/dashboard/CoachingSection";
 
 export const Route = createFileRoute("/")({ component: Dashboard });
 
@@ -31,9 +32,9 @@ async function getJSON(url: string, init?: RequestInit) {
     clearTimeout(id);
     if (!res.ok) throw new Error(`${res.status}`);
     return res.json();
-  } catch (e: any) {
+  } catch (e) {
     clearTimeout(id);
-    if (e.name === "AbortError") throw new Error("Timeout");
+    if (e instanceof Error && e.name === "AbortError") throw new Error("Timeout");
     throw e;
   }
 }
@@ -53,7 +54,13 @@ function Glass({ children, className = "" }: { children: React.ReactNode; classN
   );
 }
 
-function SectionTitle({ icon: Icon, children }: { icon?: any; children: React.ReactNode }) {
+function SectionTitle({
+  icon: Icon,
+  children,
+}: {
+  icon?: React.ComponentType<{ className?: string }>;
+  children: React.ReactNode;
+}) {
   return (
     <h2 className="flex items-center gap-2 text-xl md:text-2xl font-semibold text-indigo-950 mb-4">
       {Icon && <Icon className="h-5 w-5 text-amber-500" />}
@@ -82,15 +89,15 @@ function Dashboard() {
     koola: null,
     oracle: null,
   });
-  const [financial, setFinancial] = useState<Record<Eco, State<any>>>({
+  const [financial, setFinancial] = useState<Record<Eco, State<Record<string, unknown>>>>({
     koola: initState(),
     oracle: initState(),
   });
-  const [revenue, setRevenue] = useState<Record<Eco, State<any[]>>>({
+  const [revenue, setRevenue] = useState<Record<Eco, State<unknown[]>>>({
     koola: initState(),
     oracle: initState(),
   });
-  const [status, setStatus] = useState<Record<Eco, State<any>>>({
+  const [status, setStatus] = useState<Record<Eco, State<{ verticals?: string[] }>>>({
     koola: initState(),
     oracle: initState(),
   });
@@ -98,7 +105,7 @@ function Dashboard() {
     koola: initState(),
     oracle: initState(),
   });
-  const [coaching, setCoaching] = useState<Record<Eco, State<any>>>({
+  const [coaching, setCoaching] = useState<Record<Eco, State<unknown>>>({
     koola: initState(),
     oracle: initState(),
   });
@@ -108,14 +115,15 @@ function Dashboard() {
     eco: Eco,
     path: string,
     setter: React.Dispatch<React.SetStateAction<Record<Eco, State<T>>>>,
-    transform: (raw: any) => T = (x) => x as T,
+    transform: (raw: unknown) => T = (x) => x as T,
   ) {
     setter((s) => ({ ...s, [eco]: { ...s[eco], loading: true, error: null } }));
     try {
-      const data = await getJSON(`${BACKENDS[eco].url}${path}`);
+      const data = (await getJSON(`${BACKENDS[eco].url}${path}`)) as unknown;
       setter((s) => ({ ...s, [eco]: { data: transform(data), loading: false, error: null } }));
-    } catch (e: any) {
-      setter((s) => ({ ...s, [eco]: { data: null, loading: false, error: e.message || "error" } }));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "error";
+      setter((s) => ({ ...s, [eco]: { data: null, loading: false, error: msg } }));
     }
   }, []);
 
@@ -139,24 +147,28 @@ function Dashboard() {
     checkHealth();
     (Object.keys(BACKENDS) as Eco[]).forEach((eco) => {
       fetchOne(eco, "/financial/status", setFinancial);
-      fetchOne(eco, "/swarm/revenue", setRevenue, (raw) => {
+      fetchOne(eco, "/swarm/revenue", setRevenue, (raw: unknown) => {
         if (Array.isArray(raw)) return raw;
-        if (raw?.revenue && Array.isArray(raw.revenue)) return raw.revenue;
-        if (raw?.data && Array.isArray(raw.data)) return raw.data;
-        if (raw && typeof raw === "object") {
-          return Object.entries(raw).map(([vertical, val]: [string, any]) => ({
-            vertical,
-            revenue: Number(val?.revenue ?? val ?? 0),
-          }));
+        const r = raw as Record<string, unknown>;
+        if (r?.revenue && Array.isArray(r.revenue)) return r.revenue;
+        if (r?.data && Array.isArray(r.data)) return r.data;
+        if (r && typeof r === "object") {
+          return Object.entries(r).map(([vertical, val]: [string, unknown]) => {
+            const v = val as { revenue?: number };
+            return {
+              vertical,
+              revenue: Number(v?.revenue ?? val ?? 0),
+            };
+          });
         }
         return [];
       });
       fetchOne(eco, "/swarm/status", setStatus);
-      fetchOne(eco, "/swarm/report", setReport, (raw) =>
-        typeof raw === "string"
-          ? raw
-          : raw?.report || raw?.markdown || JSON.stringify(raw, null, 2),
-      );
+      fetchOne(eco, "/swarm/report", setReport, (raw: unknown) => {
+        if (typeof raw === "string") return raw;
+        const r = raw as Record<string, unknown>;
+        return (r?.report as string) || (r?.markdown as string) || JSON.stringify(raw, null, 2);
+      });
       fetchOne(eco, "/coaching/status", setCoaching);
     });
   }, [checkHealth, fetchOne]);
@@ -181,14 +193,24 @@ function Dashboard() {
 
   const runMonitor = async (eco: Eco) => {
     const tid = toast.loading(`Running ${BACKENDS[eco].name} monitor…`);
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), 5000);
+
     try {
       const res = await fetch(`${BACKENDS[eco].url}/grants/monitor`, {
         method: "POST",
+        signal: controller.signal,
       });
+      clearTimeout(id);
       if (!res.ok) throw new Error();
       toast.success(`${BACKENDS[eco].name} monitor triggered.`, { id: tid });
-    } catch {
-      toast.error(`Failed to trigger ${BACKENDS[eco].name} monitor.`, { id: tid });
+    } catch (e) {
+      clearTimeout(id);
+      const msg =
+        e instanceof Error && e.name === "AbortError"
+          ? "Request timed out."
+          : `Failed to trigger ${BACKENDS[eco].name} monitor.`;
+      toast.error(msg, { id: tid });
     }
   };
 
@@ -359,13 +381,7 @@ function Dashboard() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
               const s = revenue[eco];
-              const rawData = s.data || [];
-              const items = Array.isArray(rawData)
-                ? rawData
-                : Object.entries(rawData).map(([vertical, val]: [string, any]) => ({
-                    vertical,
-                    revenue: Number(val?.revenue ?? val ?? 0),
-                  }));
+              const items = (s.data || []) as { vertical: string; revenue: number }[];
               const max = Math.max(1, ...items.map((i) => Number(i.revenue) || 0));
               const topRevenue = Math.max(...items.map((i) => Number(i.revenue) || 0));
 
@@ -502,7 +518,7 @@ function Dashboard() {
         {/* COACHING STATUS */}
         <section>
           <SectionTitle>
-            <span className="text-indigo-950">Coaching Progress</span>
+            <span className="text-indigo-950">Strategic Coaching Dashboard</span>
           </SectionTitle>
           <div className="grid grid-cols-2 gap-4 mb-4 hidden md:grid">
             <div className="text-center font-bold text-indigo-900/40 uppercase tracking-widest text-xs">
@@ -512,81 +528,7 @@ function Dashboard() {
               Oracle
             </div>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
-              const s = coaching[eco];
-              const modules: any[] =
-                s.data?.modules ||
-                (s.data
-                  ? Array.from({ length: 7 }).map((_, i) => ({
-                      id: i + 1,
-                      activated:
-                        s.data?.[`module_${i + 1}`] ??
-                        s.data?.active_modules?.includes(i + 1) ??
-                        false,
-                    }))
-                  : []);
-              const activatedCount = modules.filter(
-                (m) => m.activated || m.active || m.status === "active",
-              ).length;
-              const totalModules = 7;
-              const pct = (activatedCount / totalModules) * 100;
-              return (
-                <Glass key={eco}>
-                  <div className="flex items-center justify-between mb-4 border-b border-indigo-900/10 pb-2">
-                    <h3 className="font-bold text-indigo-950">{BACKENDS[eco].name} Coaching</h3>
-                    {!s.loading && !s.error && (
-                      <span className="text-amber-500 font-bold">
-                        {activatedCount}/{totalModules}
-                      </span>
-                    )}
-                  </div>
-                  {s.loading ? (
-                    <div className="space-y-4">
-                      <Skeleton className="h-3 w-full rounded-full" />
-                      <div className="grid grid-cols-7 gap-2">
-                        {Array.from({ length: 7 }).map((_, i) => (
-                          <Skeleton key={i} className="h-8 w-full rounded-md" />
-                        ))}
-                      </div>
-                    </div>
-                  ) : s.error ? (
-                    <ErrorBox
-                      msg={s.error}
-                      onRetry={() => fetchOne(eco, "/coaching/status", setCoaching)}
-                    />
-                  ) : (
-                    <>
-                      <div className="h-2.5 bg-indigo-950/10 rounded-full overflow-hidden mb-5">
-                        <div
-                          className="h-full bg-amber-500 rounded-full transition-all duration-700 ease-out"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                      <div className="grid grid-cols-7 gap-2">
-                        {Array.from({ length: 7 }).map((_, i) => {
-                          const m = modules[i];
-                          const on = m && (m.activated || m.active || m.status === "active");
-                          return (
-                            <div
-                              key={i}
-                              className={`h-9 rounded-lg flex items-center justify-center text-xs font-bold transition-all shadow-sm ${
-                                on
-                                  ? "bg-amber-500 text-white shadow-[0_2px_10px_rgba(245,158,11,0.3)]"
-                                  : "bg-white/50 border border-white/60 text-indigo-900/40"
-                              }`}
-                            >
-                              {i + 1}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </>
-                  )}
-                </Glass>
-              );
-            })}
-          </div>
+          <CoachingSection />
         </section>
 
         {/* ERROR LOG */}

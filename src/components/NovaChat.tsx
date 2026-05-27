@@ -41,12 +41,12 @@ export function NovaChat() {
       const reply =
         data.response || data.reply || data.message || data.text || JSON.stringify(data);
       setMessages((m) => [...m, { role: "nova", content: String(reply) }]);
-    } catch (e: any) {
+    } catch (e) {
       clearTimeout(id);
-      const errorMsg =
-        e.name === "AbortError"
-          ? "Sorry — the request timed out. Koola10 is taking too long."
-          : "Sorry — I couldn't reach Koola10 just now.";
+      const isAbort = e instanceof Error && e.name === "AbortError";
+      const errorMsg = isAbort
+        ? "Sorry — the request timed out. Koola10 is taking too long."
+        : "Sorry — I couldn't reach Koola10 just now.";
       setMessages((m) => [...m, { role: "nova", content: errorMsg }]);
     } finally {
       setLoading(false);
