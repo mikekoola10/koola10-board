@@ -150,7 +150,6 @@ function Dashboard() {
     year: "numeric",
   });
 
-  const runMonitor = async () => {
   const runMonitor = async (eco: Eco) => {
     setActionMsg(`Running ${BACKENDS[eco].name} monitor…`);
     try {
