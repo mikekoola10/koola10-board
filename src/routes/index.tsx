@@ -523,8 +523,17 @@ function Dashboard() {
           </SectionTitle>
           <Glass>
             <div className="flex flex-wrap gap-3">
-              <Button onClick={runMonitor} className="bg-indigo-950 hover:bg-indigo-900 text-white">
-                <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Daily Monitor
+              <Button
+                onClick={() => runMonitor("koola")}
+                className="bg-indigo-950 hover:bg-indigo-900 text-white"
+              >
+                <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Koola10 Monitor
+              </Button>
+              <Button
+                onClick={() => runMonitor("oracle")}
+                className="bg-indigo-900 hover:bg-indigo-800 text-white"
+              >
+                <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Oracle Monitor
               </Button>
               <Button
                 onClick={fetchAll}
