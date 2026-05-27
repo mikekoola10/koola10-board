@@ -25,21 +25,29 @@ export function NovaChat() {
     setMessages((m) => [...m, { role: "user", content: prompt }]);
     setInput("");
     setLoading(true);
+
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), 5000);
+
     try {
       const res = await fetch(`${KOOLA}/ai/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt }),
+        signal: controller.signal,
       });
+      clearTimeout(id);
       const data = await res.json().catch(() => ({}));
       const reply =
         data.response || data.reply || data.message || data.text || JSON.stringify(data);
       setMessages((m) => [...m, { role: "nova", content: String(reply) }]);
-    } catch (e) {
-      setMessages((m) => [
-        ...m,
-        { role: "nova", content: "Sorry — I couldn't reach Koola10 just now." },
-      ]);
+    } catch (e: any) {
+      clearTimeout(id);
+      const errorMsg =
+        e.name === "AbortError"
+          ? "Sorry — the request timed out. Koola10 is taking too long."
+          : "Sorry — I couldn't reach Koola10 just now.";
+      setMessages((m) => [...m, { role: "nova", content: errorMsg }]);
     } finally {
       setLoading(false);
     }
