@@ -150,17 +150,13 @@ function Dashboard() {
     year: "numeric",
   });
 
-  const runMonitor = async () => {
-    setActionMsg("Running daily monitor on both ecosystems…");
+  const runMonitor = async (eco: Eco) => {
+    setActionMsg(`Running ${BACKENDS[eco].name} monitor…`);
     try {
-      await Promise.all(
-        (Object.keys(BACKENDS) as Eco[]).map((eco) =>
-          fetch(`${BACKENDS[eco].url}/grants/monitor`, { method: "POST" }),
-        ),
-      );
-      setActionMsg("Daily monitor triggered on Koola10 and Oracle.");
+      await fetch(`${BACKENDS[eco].url}/grants/monitor`, { method: "POST" });
+      setActionMsg(`${BACKENDS[eco].name} monitor triggered.`);
     } catch {
-      setActionMsg("Failed to trigger monitor on one or both backends.");
+      setActionMsg(`Failed to trigger ${BACKENDS[eco].name} monitor.`);
     }
     setTimeout(() => setActionMsg(null), 4000);
   };
@@ -241,28 +237,18 @@ function Dashboard() {
             />
           ) : (
             <>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {[
-                  { label: "Combined Balance", v: balanceK + balanceO, accent: true },
-                  { label: "Combined Earned", v: earnedK + earnedO },
-                  { label: "Combined Spent", v: spentK + spentO },
-                ].map((c) => (
-                  <Glass key={c.label}>
-                    <div className="text-sm text-indigo-900/70">{c.label}</div>
-                    {financial.koola.loading || financial.oracle.loading ? (
-                      <Skeleton className="h-9 w-32 mt-2" />
-                    ) : (
-                      <div
-                        className={`mt-1 text-3xl font-bold ${
-                          c.accent ? "text-amber-500" : "text-indigo-950"
-                        }`}
-                      >
-                        {fmt(c.v)}
-                      </div>
-                    )}
-                  </Glass>
-                ))}
-              </div>
+              <Glass>
+                <div className="text-sm text-indigo-900/70">
+                  Combined Balance (Koola10 + Oracle)
+                </div>
+                {financial.koola.loading || financial.oracle.loading ? (
+                  <Skeleton className="h-10 w-40 mt-2" />
+                ) : (
+                  <div className="mt-1 text-4xl font-bold text-amber-500">
+                    {fmt(balanceK + balanceO)}
+                  </div>
+                )}
+              </Glass>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
                 {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
                   const s = financial[eco];
@@ -537,8 +523,17 @@ function Dashboard() {
           </SectionTitle>
           <Glass>
             <div className="flex flex-wrap gap-3">
-              <Button onClick={runMonitor} className="bg-indigo-950 hover:bg-indigo-900 text-white">
-                <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Daily Monitor
+              <Button
+                onClick={() => runMonitor("koola")}
+                className="bg-indigo-950 hover:bg-indigo-900 text-white"
+              >
+                <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Koola10 Monitor
+              </Button>
+              <Button
+                onClick={() => runMonitor("oracle")}
+                className="bg-indigo-900 hover:bg-indigo-800 text-white"
+              >
+                <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Oracle Monitor
               </Button>
               <Button
                 onClick={fetchAll}
