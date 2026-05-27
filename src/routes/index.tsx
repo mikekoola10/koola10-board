@@ -151,16 +151,13 @@ function Dashboard() {
   });
 
   const runMonitor = async () => {
-    setActionMsg("Running daily monitor on both ecosystems…");
+  const runMonitor = async (eco: Eco) => {
+    setActionMsg(`Running ${BACKENDS[eco].name} monitor…`);
     try {
-      await Promise.all(
-        (Object.keys(BACKENDS) as Eco[]).map((eco) =>
-          fetch(`${BACKENDS[eco].url}/grants/monitor`, { method: "POST" }),
-        ),
-      );
-      setActionMsg("Daily monitor triggered on Koola10 and Oracle.");
+      await fetch(`${BACKENDS[eco].url}/grants/monitor`, { method: "POST" });
+      setActionMsg(`${BACKENDS[eco].name} monitor triggered.`);
     } catch {
-      setActionMsg("Failed to trigger monitor on one or both backends.");
+      setActionMsg(`Failed to trigger ${BACKENDS[eco].name} monitor.`);
     }
     setTimeout(() => setActionMsg(null), 4000);
   };
