@@ -30,7 +30,9 @@ async function getJSON(url: string, init?: RequestInit) {
 }
 
 type State<T> = { data: T | null; loading: boolean; error: string | null };
-const initState = <T,>(): State<T> => ({ data: null, loading: true, error: null });
+function initState<T>(): State<T> {
+  return { data: null, loading: true, error: null };
+}
 
 function Glass({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
@@ -91,12 +93,12 @@ function Dashboard() {
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   const fetchOne = useCallback(
-    async <T,>(
+    async function fetchOneImpl<T>(
       eco: Eco,
       path: string,
       setter: React.Dispatch<React.SetStateAction<Record<Eco, State<T>>>>,
-      transform: (raw: any) => T = (x) => x,
-    ) => {
+      transform: (raw: any) => T = (x) => x as T,
+    ) {
       setter((s) => ({ ...s, [eco]: { ...s[eco], loading: true, error: null } }));
       try {
         const data = await getJSON(`${BACKENDS[eco].url}${path}`);
@@ -143,12 +145,17 @@ function Dashboard() {
     return () => clearInterval(id);
   }, [fetchAll]);
 
-  const today = new Date().toLocaleDateString("en-US", {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
+  const [today, setToday] = useState("");
+  useEffect(() => {
+    setToday(
+      new Date().toLocaleDateString("en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      }),
+    );
+  }, []);
 
   const runMonitor = async (eco: Eco) => {
     setActionMsg(`Running ${BACKENDS[eco].name} monitor…`);
