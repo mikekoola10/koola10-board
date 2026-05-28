@@ -73,17 +73,34 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "CEO Dashboard — Koola10 + Oracle" },
-      { name: "description", content: "Single-page CEO dashboard combining Koola10 and Oracle ecosystems." },
+      {
+        name: "description",
+        content: "Single-page CEO dashboard combining Koola10 and Oracle ecosystems.",
+      },
       { name: "author", content: "Lovable" },
       { property: "og:title", content: "CEO Dashboard — Koola10 + Oracle" },
-      { property: "og:description", content: "Single-page CEO dashboard combining Koola10 and Oracle ecosystems." },
+      {
+        property: "og:description",
+        content: "Single-page CEO dashboard combining Koola10 and Oracle ecosystems.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
       { name: "twitter:site", content: "@Lovable" },
       { name: "twitter:title", content: "CEO Dashboard — Koola10 + Oracle" },
-      { name: "twitter:description", content: "Single-page CEO dashboard combining Koola10 and Oracle ecosystems." },
-      { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ec767a46-0b8f-48ef-a163-ef5a60cbef01/id-preview-066eb449--e9d89f55-9339-406d-b804-a99b4828b6b9.lovable.app-1779831664940.png" },
-      { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ec767a46-0b8f-48ef-a163-ef5a60cbef01/id-preview-066eb449--e9d89f55-9339-406d-b804-a99b4828b6b9.lovable.app-1779831664940.png" },
+      {
+        name: "twitter:description",
+        content: "Single-page CEO dashboard combining Koola10 and Oracle ecosystems.",
+      },
+      {
+        property: "og:image",
+        content:
+          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ec767a46-0b8f-48ef-a163-ef5a60cbef01/id-preview-066eb449--e9d89f55-9339-406d-b804-a99b4828b6b9.lovable.app-1779831664940.png",
+      },
+      {
+        name: "twitter:image",
+        content:
+          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/ec767a46-0b8f-48ef-a163-ef5a60cbef01/id-preview-066eb449--e9d89f55-9339-406d-b804-a99b4828b6b9.lovable.app-1779831664940.png",
+      },
     ],
     links: [
       {
