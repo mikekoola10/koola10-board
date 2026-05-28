@@ -7,6 +7,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { RefreshCw, Activity, Zap, AlertCircle, CheckCircle2 } from "lucide-react";
 import { NovaChat } from "@/components/NovaChat";
+import { toast } from "sonner";
+import { CoachingSection } from "@/components/dashboard/CoachingSection";
 
 export const Route = createFileRoute("/")({ component: Dashboard });
 
@@ -20,13 +22,21 @@ type Eco = keyof typeof BACKENDS;
 const fmt = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n || 0);
 
-const labelize = (s: string) =>
-  s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const labelize = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 async function getJSON(url: string, init?: RequestInit) {
-  const res = await fetch(url, init);
-  if (!res.ok) throw new Error(`${res.status}`);
-  return res.json();
+  const controller = new AbortController();
+  const id = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    clearTimeout(id);
+    if (!res.ok) throw new Error(`${res.status}`);
+    return res.json();
+  } catch (e) {
+    clearTimeout(id);
+    if (e instanceof Error && e.name === "AbortError") throw new Error("Timeout");
+    throw e;
+  }
 }
 
 type State<T> = { data: T | null; loading: boolean; error: string | null };
@@ -44,7 +54,13 @@ function Glass({ children, className = "" }: { children: React.ReactNode; classN
   );
 }
 
-function SectionTitle({ icon: Icon, children }: { icon?: any; children: React.ReactNode }) {
+function SectionTitle({
+  icon: Icon,
+  children,
+}: {
+  icon?: React.ComponentType<{ className?: string }>;
+  children: React.ReactNode;
+}) {
   return (
     <h2 className="flex items-center gap-2 text-xl md:text-2xl font-semibold text-indigo-950 mb-4">
       {Icon && <Icon className="h-5 w-5 text-amber-500" />}
@@ -69,16 +85,19 @@ function ErrorBox({ msg, onRetry }: { msg: string; onRetry?: () => void }) {
 }
 
 function Dashboard() {
-  const [health, setHealth] = useState<Record<Eco, boolean | null>>({ koola: null, oracle: null });
-  const [financial, setFinancial] = useState<Record<Eco, State<any>>>({
+  const [health, setHealth] = useState<Record<Eco, { ok: boolean; latency?: number } | null>>({
+    koola: null,
+    oracle: null,
+  });
+  const [financial, setFinancial] = useState<Record<Eco, State<Record<string, unknown>>>>({
     koola: initState(),
     oracle: initState(),
   });
-  const [revenue, setRevenue] = useState<Record<Eco, State<any[]>>>({
+  const [revenue, setRevenue] = useState<Record<Eco, State<unknown[]>>>({
     koola: initState(),
     oracle: initState(),
   });
-  const [status, setStatus] = useState<Record<Eco, State<any>>>({
+  const [status, setStatus] = useState<Record<Eco, State<{ verticals?: string[] }>>>({
     koola: initState(),
     oracle: initState(),
   });
@@ -86,55 +105,70 @@ function Dashboard() {
     koola: initState(),
     oracle: initState(),
   });
-  const [coaching, setCoaching] = useState<Record<Eco, State<any>>>({
+  const [coaching, setCoaching] = useState<Record<Eco, State<unknown>>>({
     koola: initState(),
     oracle: initState(),
   });
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
-  const fetchOne = useCallback(
-    async function fetchOneImpl<T>(
-      eco: Eco,
-      path: string,
-      setter: React.Dispatch<React.SetStateAction<Record<Eco, State<T>>>>,
-      transform: (raw: any) => T = (x) => x as T,
-    ) {
-      setter((s) => ({ ...s, [eco]: { ...s[eco], loading: true, error: null } }));
-      try {
-        const data = await getJSON(`${BACKENDS[eco].url}${path}`);
-        setter((s) => ({ ...s, [eco]: { data: transform(data), loading: false, error: null } }));
-      } catch (e: any) {
-        setter((s) => ({ ...s, [eco]: { data: null, loading: false, error: e.message || "error" } }));
-      }
-    },
-    [],
-  );
+  const fetchOne = useCallback(async function fetchOneImpl<T>(
+    eco: Eco,
+    path: string,
+    setter: React.Dispatch<React.SetStateAction<Record<Eco, State<T>>>>,
+    transform: (raw: unknown) => T = (x) => x as T,
+  ) {
+    setter((s) => ({ ...s, [eco]: { ...s[eco], loading: true, error: null } }));
+    try {
+      const data = (await getJSON(`${BACKENDS[eco].url}${path}`)) as unknown;
+      setter((s) => ({ ...s, [eco]: { data: transform(data), loading: false, error: null } }));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "error";
+      setter((s) => ({ ...s, [eco]: { data: null, loading: false, error: msg } }));
+    }
+  }, []);
 
   const checkHealth = useCallback(async () => {
     const entries = await Promise.all(
       (Object.keys(BACKENDS) as Eco[]).map(async (eco) => {
+        const start = Date.now();
         try {
           const d = await getJSON(`${BACKENDS[eco].url}/health`);
-          return [eco, d?.status === "ok"] as const;
+          const latency = Date.now() - start;
+          return [eco, { ok: d?.status === "ok", latency }] as const;
         } catch {
-          return [eco, false] as const;
+          return [eco, { ok: false }] as const;
         }
       }),
     );
-    setHealth(Object.fromEntries(entries) as Record<Eco, boolean>);
+    setHealth(Object.fromEntries(entries) as Record<Eco, { ok: boolean; latency?: number }>);
   }, []);
 
   const fetchAll = useCallback(() => {
     checkHealth();
     (Object.keys(BACKENDS) as Eco[]).forEach((eco) => {
       fetchOne(eco, "/financial/status", setFinancial);
-      fetchOne(eco, "/swarm/revenue", setRevenue, (raw) =>
-        Array.isArray(raw) ? raw : raw?.revenue || raw?.data || [],
-      );
+      fetchOne(eco, "/swarm/revenue", setRevenue, (raw: unknown) => {
+        if (Array.isArray(raw)) return raw;
+        const r = raw as Record<string, unknown>;
+        if (r?.revenue && Array.isArray(r.revenue)) return r.revenue;
+        if (r?.data && Array.isArray(r.data)) return r.data;
+        if (r && typeof r === "object") {
+          return Object.entries(r).map(([vertical, val]: [string, unknown]) => {
+            const v = val as { revenue?: number };
+            return {
+              vertical,
+              revenue: Number(v?.revenue ?? val ?? 0),
+            };
+          });
+        }
+        return [];
+      });
       fetchOne(eco, "/swarm/status", setStatus);
-      fetchOne(eco, "/swarm/report", setReport, (raw) =>
-        typeof raw === "string" ? raw : raw?.report || raw?.markdown || JSON.stringify(raw, null, 2),
-      );
+      fetchOne(eco, "/swarm/report", setReport, (raw: unknown) => {
+        if (typeof raw === "string") return raw;
+        const r = raw as Record<string, unknown>;
+        return (r?.report as string) || (r?.markdown as string) || JSON.stringify(raw, null, 2);
+      });
       fetchOne(eco, "/coaching/status", setCoaching);
     });
   }, [checkHealth, fetchOne]);
@@ -158,14 +192,26 @@ function Dashboard() {
   }, []);
 
   const runMonitor = async (eco: Eco) => {
-    setActionMsg(`Running ${BACKENDS[eco].name} monitor…`);
+    const tid = toast.loading(`Running ${BACKENDS[eco].name} monitor…`);
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), 5000);
+
     try {
-      await fetch(`${BACKENDS[eco].url}/grants/monitor`, { method: "POST" });
-      setActionMsg(`${BACKENDS[eco].name} monitor triggered.`);
-    } catch {
-      setActionMsg(`Failed to trigger ${BACKENDS[eco].name} monitor.`);
+      const res = await fetch(`${BACKENDS[eco].url}/grants/monitor`, {
+        method: "POST",
+        signal: controller.signal,
+      });
+      clearTimeout(id);
+      if (!res.ok) throw new Error();
+      toast.success(`${BACKENDS[eco].name} monitor triggered.`, { id: tid });
+    } catch (e) {
+      clearTimeout(id);
+      const msg =
+        e instanceof Error && e.name === "AbortError"
+          ? "Request timed out."
+          : `Failed to trigger ${BACKENDS[eco].name} monitor.`;
+      toast.error(msg, { id: tid });
     }
-    setTimeout(() => setActionMsg(null), 4000);
   };
 
   const activateModule1 = async () => {
@@ -185,8 +231,12 @@ function Dashboard() {
   };
 
   // Combined financial values
-  const balanceK = Number(financial.koola.data?.balance ?? financial.koola.data?.current_balance ?? 0);
-  const balanceO = Number(financial.oracle.data?.balance ?? financial.oracle.data?.current_balance ?? 0);
+  const balanceK = Number(
+    financial.koola.data?.balance ?? financial.koola.data?.current_balance ?? 0,
+  );
+  const balanceO = Number(
+    financial.oracle.data?.balance ?? financial.oracle.data?.current_balance ?? 0,
+  );
   const earnedK = Number(financial.koola.data?.earned ?? financial.koola.data?.total_earned ?? 0);
   const earnedO = Number(financial.oracle.data?.earned ?? financial.oracle.data?.total_earned ?? 0);
   const spentK = Number(financial.koola.data?.spent ?? financial.koola.data?.total_spent ?? 0);
@@ -211,7 +261,7 @@ function Dashboard() {
           </div>
           <div className="flex gap-3">
             {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
-              const ok = health[eco];
+              const status = health[eco];
               return (
                 <div
                   key={eco}
@@ -219,7 +269,11 @@ function Dashboard() {
                 >
                   <span
                     className={`h-2.5 w-2.5 rounded-full ${
-                      ok === null ? "bg-gray-300 animate-pulse" : ok ? "bg-emerald-400" : "bg-red-500"
+                      status === null
+                        ? "bg-gray-300 animate-pulse"
+                        : status.ok
+                          ? "bg-emerald-400"
+                          : "bg-red-500"
                     }`}
                   />
                   {BACKENDS[eco].name}
@@ -229,10 +283,10 @@ function Dashboard() {
           </div>
         </header>
 
-        {/* COMBINED REVENUE */}
+        {/* FINANCIAL SECTION */}
         <section>
           <SectionTitle icon={Activity}>
-            <span className="text-white md:text-indigo-950">Combined Revenue</span>
+            <span className="text-white md:text-indigo-950">Financial Status</span>
           </SectionTitle>
           {financial.koola.error && financial.oracle.error ? (
             <ErrorBox
@@ -243,69 +297,106 @@ function Dashboard() {
               }}
             />
           ) : (
-            <>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <Glass>
-                <div className="text-sm text-indigo-900/70">
-                  Combined Balance (Koola10 + Oracle)
-                </div>
+                <div className="text-sm text-indigo-900/70">Combined Balance</div>
                 {financial.koola.loading || financial.oracle.loading ? (
                   <Skeleton className="h-10 w-40 mt-2" />
                 ) : (
-                  <div className="mt-1 text-4xl font-bold text-amber-500">
+                  <div className="mt-1 text-3xl font-bold text-amber-500">
                     {fmt(balanceK + balanceO)}
                   </div>
                 )}
               </Glass>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
-                {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
-                  const s = financial[eco];
-                  const bal = eco === "koola" ? balanceK : balanceO;
-                  return (
-                    <Glass key={eco}>
-                      <div className="text-xs uppercase tracking-wider text-indigo-900/60">
-                        {BACKENDS[eco].name} Balance
-                      </div>
-                      {s.loading ? (
-                        <Skeleton className="h-7 w-24 mt-2" />
-                      ) : s.error ? (
-                        <div className="text-red-700 text-sm mt-2">Unavailable</div>
-                      ) : (
-                        <div className="mt-1 text-2xl font-semibold text-indigo-950">{fmt(bal)}</div>
-                      )}
-                    </Glass>
-                  );
-                })}
-              </div>
-            </>
+              {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
+                const s = financial[eco];
+                const bal = eco === "koola" ? balanceK : balanceO;
+                return (
+                  <Glass key={eco}>
+                    <div className="text-sm text-indigo-900/70">{BACKENDS[eco].name} Balance</div>
+                    {s.loading ? (
+                      <Skeleton className="h-10 w-40 mt-2" />
+                    ) : s.error ? (
+                      <div className="text-red-700 text-sm mt-2">Unavailable</div>
+                    ) : (
+                      <div className="mt-1 text-3xl font-bold text-indigo-950">{fmt(bal)}</div>
+                    )}
+                  </Glass>
+                );
+              })}
+            </div>
           )}
+        </section>
+
+        {/* BACKEND PANEL */}
+        <section>
+          <SectionTitle>
+            <span className="text-white md:text-indigo-950">Backend Infrastructure</span>
+          </SectionTitle>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
+              const h = health[eco];
+              return (
+                <Glass key={eco} className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`h-3 w-3 rounded-full ${
+                        h === null
+                          ? "bg-gray-300 animate-pulse"
+                          : h.ok
+                            ? "bg-emerald-400"
+                            : "bg-red-500"
+                      }`}
+                    />
+                    <div>
+                      <div className="font-bold text-indigo-950">{BACKENDS[eco].name}</div>
+                      <div className="text-xs text-indigo-900/60">{BACKENDS[eco].url}</div>
+                    </div>
+                  </div>
+                  {h?.ok && h.latency !== undefined && (
+                    <div className="text-right">
+                      <div className="text-xs font-medium text-emerald-600">{h.latency}ms</div>
+                      <div className="text-[10px] text-indigo-900/40 uppercase">Latency</div>
+                    </div>
+                  )}
+                </Glass>
+              );
+            })}
+          </div>
         </section>
 
         {/* REVENUE PULSE */}
         <section>
           <SectionTitle icon={Zap}>
-            <span className="text-white md:text-indigo-950">Revenue Pulse</span>
+            <span className="text-white md:text-indigo-950">Revenue Comparison</span>
           </SectionTitle>
+          <div className="grid grid-cols-2 gap-4 mb-4 hidden md:grid">
+            <div className="text-center font-bold text-indigo-200 uppercase tracking-widest text-xs">
+              Koola10
+            </div>
+            <div className="text-center font-bold text-indigo-200 uppercase tracking-widest text-xs">
+              Oracle
+            </div>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
               const s = revenue[eco];
-              const items = (s.data || []) as Array<{ vertical: string; revenue: number }>;
+              const items = (s.data || []) as { vertical: string; revenue: number }[];
               const max = Math.max(1, ...items.map((i) => Number(i.revenue) || 0));
-              const topIdx = items.reduce(
-                (best, cur, i) => (Number(cur.revenue) > Number(items[best].revenue) ? i : best),
-                0,
-              );
+              const topRevenue = Math.max(...items.map((i) => Number(i.revenue) || 0));
+
               return (
                 <Glass key={eco}>
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="font-semibold text-indigo-950">{BACKENDS[eco].name}</h3>
+                  <div className="flex items-center justify-between mb-3 border-b border-indigo-900/10 pb-2">
+                    <h3 className="font-bold text-indigo-950">{BACKENDS[eco].name}</h3>
                     <Badge variant="secondary" className="bg-indigo-950/10 text-indigo-950">
                       {items.length} verticals
                     </Badge>
                   </div>
                   {s.loading ? (
-                    <div className="space-y-2">
+                    <div className="space-y-3">
                       {Array.from({ length: 5 }).map((_, i) => (
-                        <Skeleton key={i} className="h-6 w-full" />
+                        <Skeleton key={i} className="h-8 w-full" />
                       ))}
                     </div>
                   ) : s.error ? (
@@ -313,18 +404,20 @@ function Dashboard() {
                       msg={s.error}
                       onRetry={() =>
                         fetchOne(eco, "/swarm/revenue", setRevenue, (raw) =>
-                          Array.isArray(raw) ? raw : raw?.revenue || raw?.data || [],
+                          Array.isArray(raw) ? raw : raw?.revenue || raw?.data || raw || [],
                         )
                       }
                     />
                   ) : items.length === 0 ? (
-                    <div className="text-sm text-indigo-900/60">No revenue data.</div>
+                    <div className="text-sm text-indigo-900/60 py-4 text-center">
+                      No revenue data.
+                    </div>
                   ) : (
-                    <div className="space-y-2">
+                    <div className="space-y-3">
                       {items.map((it, i) => {
                         const rev = Number(it.revenue) || 0;
                         const pct = (rev / max) * 100;
-                        const top = i === topIdx;
+                        const isTop = rev > 0 && rev === topRevenue;
                         return (
                           <div key={it.vertical + i}>
                             <div className="flex justify-between text-xs mb-1">
@@ -333,7 +426,7 @@ function Dashboard() {
                               </span>
                               <span
                                 className={`font-semibold ${
-                                  top ? "text-amber-500" : "text-indigo-950"
+                                  isTop ? "text-amber-500" : "text-indigo-950"
                                 }`}
                               >
                                 {fmt(rev)}
@@ -341,8 +434,8 @@ function Dashboard() {
                             </div>
                             <div className="h-2 bg-indigo-950/10 rounded-full overflow-hidden">
                               <div
-                                className={`h-full rounded-full ${
-                                  top ? "bg-amber-500" : "bg-indigo-900"
+                                className={`h-full rounded-full transition-all duration-500 ${
+                                  isTop ? "bg-amber-500" : "bg-indigo-900"
                                 }`}
                                 style={{ width: `${pct}%` }}
                               />
@@ -361,21 +454,32 @@ function Dashboard() {
         {/* AGENT STATUS GRID */}
         <section>
           <SectionTitle>
-            <span className="text-indigo-950">Agent Status</span>
+            <span className="text-indigo-950">Agent Status Comparison</span>
           </SectionTitle>
+          <div className="grid grid-cols-2 gap-4 mb-4 hidden md:grid">
+            <div className="text-center font-bold text-indigo-900/40 uppercase tracking-widest text-xs">
+              Koola10
+            </div>
+            <div className="text-center font-bold text-indigo-900/40 uppercase tracking-widest text-xs">
+              Oracle
+            </div>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
               const s = status[eco];
               const verticals: string[] = s.data?.verticals || [];
-              const agentCount =
-                s.data?.agent_count || s.data?.agents_per_vertical || s.data?.agents || 1;
               return (
                 <Glass key={eco}>
-                  <h3 className="font-semibold text-indigo-950 mb-3">{BACKENDS[eco].name}</h3>
+                  <div className="flex items-center justify-between mb-4 border-b border-indigo-900/10 pb-2">
+                    <h3 className="font-bold text-indigo-950">{BACKENDS[eco].name} Agents</h3>
+                    <Badge variant="outline" className="text-indigo-900/60">
+                      {verticals.length} Active
+                    </Badge>
+                  </div>
                   {s.loading ? (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-3">
                       {Array.from({ length: 6 }).map((_, i) => (
-                        <Skeleton key={i} className="h-14 w-full" />
+                        <Skeleton key={i} className="h-16 w-full rounded-xl" />
                       ))}
                     </div>
                   ) : s.error ? (
@@ -384,20 +488,22 @@ function Dashboard() {
                       onRetry={() => fetchOne(eco, "/swarm/status", setStatus)}
                     />
                   ) : verticals.length === 0 ? (
-                    <div className="text-sm text-indigo-900/60">No agents reported.</div>
+                    <div className="text-sm text-indigo-900/60 py-6 text-center italic">
+                      No active agents found.
+                    </div>
                   ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 gap-3">
                       {verticals.map((v) => (
                         <div
                           key={v}
-                          className="bg-white/50 border border-white/60 rounded-xl p-2.5 text-xs"
+                          className="bg-white/60 border border-white/80 shadow-sm rounded-xl p-3 flex flex-col justify-between"
                         >
-                          <div className="font-medium text-indigo-950 truncate">{labelize(v)}</div>
-                          <div className="text-[11px] text-indigo-900/60">
-                            {typeof agentCount === "number" ? `${agentCount} agents` : "agents"}
+                          <div className="font-bold text-indigo-950 text-sm leading-tight">
+                            {labelize(v)}
                           </div>
-                          <div className="flex items-center gap-1 mt-1 text-[11px] text-emerald-700">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> active
+                          <div className="flex items-center gap-1.5 mt-2 text-[10px] font-bold uppercase tracking-wider text-emerald-600">
+                            <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]" />
+                            Active
                           </div>
                         </div>
                       ))}
@@ -409,23 +515,51 @@ function Dashboard() {
           </div>
         </section>
 
-        {/* DAILY REPORTS */}
+        {/* COACHING STATUS */}
         <section>
           <SectionTitle>
-            <span className="text-indigo-950">Daily Reports</span>
+            <span className="text-indigo-950">Strategic Coaching Dashboard</span>
           </SectionTitle>
+          <div className="grid grid-cols-2 gap-4 mb-4 hidden md:grid">
+            <div className="text-center font-bold text-indigo-900/40 uppercase tracking-widest text-xs">
+              Koola10
+            </div>
+            <div className="text-center font-bold text-indigo-900/40 uppercase tracking-widest text-xs">
+              Oracle
+            </div>
+          </div>
+          <CoachingSection />
+        </section>
+
+        {/* ERROR LOG */}
+        <section>
+          <SectionTitle>
+            <span className="text-indigo-950">Error Log</span>
+          </SectionTitle>
+          <div className="grid grid-cols-2 gap-4 mb-4 hidden md:grid">
+            <div className="text-center font-bold text-indigo-900/40 uppercase tracking-widest text-xs">
+              Koola10
+            </div>
+            <div className="text-center font-bold text-indigo-900/40 uppercase tracking-widest text-xs">
+              Oracle
+            </div>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
               const s = report[eco];
+              const reportText = s.data || "";
+              const errorMatches = reportText.match(/error|fail|exception|critical|issue/gi);
+              const hasErrors = errorMatches && errorMatches.length > 0;
+
               return (
                 <Glass key={eco}>
-                  <h3 className="font-semibold text-indigo-950 mb-3">{BACKENDS[eco].name}</h3>
+                  <div className="flex items-center justify-between mb-3 border-b border-indigo-900/10 pb-2">
+                    <h3 className="font-bold text-indigo-950">{BACKENDS[eco].name} Errors</h3>
+                  </div>
                   {s.loading ? (
                     <div className="space-y-2">
                       <Skeleton className="h-4 w-3/4" />
                       <Skeleton className="h-4 w-full" />
-                      <Skeleton className="h-4 w-5/6" />
-                      <Skeleton className="h-4 w-2/3" />
                     </div>
                   ) : s.error ? (
                     <ErrorBox
@@ -438,84 +572,22 @@ function Dashboard() {
                         )
                       }
                     />
-                  ) : !s.data ? (
-                    <div className="text-sm text-indigo-900/60">No report.</div>
-                  ) : (
-                    <div className="prose prose-sm max-w-none text-indigo-950 prose-headings:text-indigo-950 prose-strong:text-indigo-950 prose-a:text-amber-600">
-                      <ReactMarkdown>{s.data}</ReactMarkdown>
-                    </div>
-                  )}
-                </Glass>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* COACHING STATUS */}
-        <section>
-          <SectionTitle>
-            <span className="text-indigo-950">Coaching Status</span>
-          </SectionTitle>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
-              const s = coaching[eco];
-              const modules: any[] =
-                s.data?.modules ||
-                (s.data
-                  ? Array.from({ length: 7 }).map((_, i) => ({
-                      id: i + 1,
-                      activated: s.data?.[`module_${i + 1}`] ?? s.data?.active_modules?.includes(i + 1) ?? false,
-                    }))
-                  : []);
-              const activated = modules.filter((m) => m.activated || m.active || m.status === "active").length;
-              const pct = modules.length ? (activated / modules.length) * 100 : 0;
-              return (
-                <Glass key={eco}>
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-semibold text-indigo-950">{BACKENDS[eco].name}</h3>
-                    {!s.loading && !s.error && (
-                      <span className="text-amber-500 font-semibold">
-                        {activated}/{modules.length || 7}
-                      </span>
-                    )}
-                  </div>
-                  {s.loading ? (
-                    <Skeleton className="h-3 w-full mt-4" />
-                  ) : s.error ? (
-                    <div className="mt-3">
-                      <ErrorBox
-                        msg={s.error}
-                        onRetry={() => fetchOne(eco, "/coaching/status", setCoaching)}
-                      />
+                  ) : !hasErrors ? (
+                    <div className="flex items-center gap-2 text-emerald-600 font-medium py-2">
+                      <CheckCircle2 className="h-5 w-5" /> No issues detected
                     </div>
                   ) : (
-                    <>
-                      <div className="h-2 bg-indigo-950/10 rounded-full overflow-hidden mt-3">
-                        <div
-                          className="h-full bg-amber-500 rounded-full transition-all"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                      <div className="mt-3 grid grid-cols-7 gap-1.5">
-                        {Array.from({ length: 7 }).map((_, i) => {
-                          const m = modules[i];
-                          const on = m && (m.activated || m.active || m.status === "active");
-                          return (
-                            <div
-                              key={i}
-                              title={`Module ${i + 1}`}
-                              className={`h-8 rounded-md flex items-center justify-center text-[10px] font-semibold ${
-                                on
-                                  ? "bg-amber-500 text-white"
-                                  : "bg-white/60 border border-white/70 text-indigo-900/60"
-                              }`}
-                            >
-                              {i + 1}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </>
+                    <div className="text-sm text-red-600 space-y-1 py-1">
+                      {reportText
+                        .split("\n")
+                        .filter((line) => /error|fail|exception|critical|issue/gi.test(line))
+                        .map((err, i) => (
+                          <div key={i} className="flex gap-2">
+                            <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+                            <span>{err}</span>
+                          </div>
+                        ))}
+                    </div>
                   )}
                 </Glass>
               );
@@ -534,31 +606,25 @@ function Dashboard() {
                 onClick={() => runMonitor("koola")}
                 className="bg-indigo-950 hover:bg-indigo-900 text-white"
               >
-                <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Koola10 Monitor
+                <Zap className="h-4 w-4 mr-1.5" /> Run Koola10 Monitor
               </Button>
               <Button
                 onClick={() => runMonitor("oracle")}
                 className="bg-indigo-900 hover:bg-indigo-800 text-white"
               >
-                <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Oracle Monitor
+                <Zap className="h-4 w-4 mr-1.5" /> Run Oracle Monitor
               </Button>
               <Button
-                onClick={fetchAll}
+                onClick={() => {
+                  fetchAll();
+                  toast.success("Refreshing all data...");
+                }}
                 variant="outline"
                 className="border-indigo-950/20 text-indigo-950 hover:bg-white/60"
               >
                 <RefreshCw className="h-4 w-4 mr-1.5" /> Refresh All
               </Button>
-              <Button
-                onClick={activateModule1}
-                className="bg-amber-500 hover:bg-amber-600 text-white"
-              >
-                Activate Module 1
-              </Button>
             </div>
-            {actionMsg && (
-              <div className="mt-3 text-sm text-indigo-900/80">{actionMsg}</div>
-            )}
           </Glass>
         </section>
 
