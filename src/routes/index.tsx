@@ -20,13 +20,20 @@ type Eco = keyof typeof BACKENDS;
 const fmt = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n || 0);
 
-const labelize = (s: string) =>
-  s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const labelize = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 async function getJSON(url: string, init?: RequestInit) {
-  const res = await fetch(url, init);
-  if (!res.ok) throw new Error(`${res.status}`);
-  return res.json();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    clearTimeout(timeoutId);
+    if (!res.ok) throw new Error(`${res.status}`);
+    return res.json();
+  } catch (error) {
+    clearTimeout(timeoutId);
+    throw error;
+  }
 }
 
 type State<T> = { data: T | null; loading: boolean; error: string | null };
@@ -92,23 +99,28 @@ function Dashboard() {
   });
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
-  const fetchOne = useCallback(
-    async function fetchOneImpl<T>(
-      eco: Eco,
-      path: string,
-      setter: React.Dispatch<React.SetStateAction<Record<Eco, State<T>>>>,
-      transform: (raw: any) => T = (x) => x as T,
-    ) {
-      setter((s) => ({ ...s, [eco]: { ...s[eco], loading: true, error: null } }));
-      try {
-        const data = await getJSON(`${BACKENDS[eco].url}${path}`);
-        setter((s) => ({ ...s, [eco]: { data: transform(data), loading: false, error: null } }));
-      } catch (e: any) {
-        setter((s) => ({ ...s, [eco]: { data: null, loading: false, error: e.message || "error" } }));
-      }
-    },
-    [],
-  );
+  const fetchOne = useCallback(async function fetchOneImpl<T>(
+    eco: Eco,
+    path: string,
+    setter: React.Dispatch<React.SetStateAction<Record<Eco, State<T>>>>,
+    transform: (raw: any) => T = (x) => x as T,
+  ) {
+    setter((s) => ({ ...s, [eco]: { ...s[eco], loading: true, error: null } }));
+    try {
+      const data = await getJSON(`${BACKENDS[eco].url}${path}`);
+      setter((s) => ({ ...s, [eco]: { data: transform(data), loading: false, error: null } }));
+    } catch (e: unknown) {
+      const error = e as Error & { name?: string };
+      setter((s) => ({
+        ...s,
+        [eco]: {
+          data: null,
+          loading: false,
+          error: error.name === "AbortError" ? "timeout" : error.message || "error",
+        },
+      }));
+    }
+  }, []);
 
   const checkHealth = useCallback(async () => {
     const entries = await Promise.all(
@@ -128,12 +140,14 @@ function Dashboard() {
     checkHealth();
     (Object.keys(BACKENDS) as Eco[]).forEach((eco) => {
       fetchOne(eco, "/financial/status", setFinancial);
-      fetchOne(eco, "/swarm/revenue", setRevenue, (raw) =>
+      fetchOne(eco, "/swarm/revenue", setRevenue, (raw: any) =>
         Array.isArray(raw) ? raw : raw?.revenue || raw?.data || [],
       );
       fetchOne(eco, "/swarm/status", setStatus);
-      fetchOne(eco, "/swarm/report", setReport, (raw) =>
-        typeof raw === "string" ? raw : raw?.report || raw?.markdown || JSON.stringify(raw, null, 2),
+      fetchOne(eco, "/swarm/report", setReport, (raw: any) =>
+        typeof raw === "string"
+          ? raw
+          : raw?.report || raw?.markdown || JSON.stringify(raw, null, 2),
       );
       fetchOne(eco, "/coaching/status", setCoaching);
     });
@@ -159,34 +173,58 @@ function Dashboard() {
 
   const runMonitor = async (eco: Eco) => {
     setActionMsg(`Running ${BACKENDS[eco].name} monitor…`);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
     try {
-      await fetch(`${BACKENDS[eco].url}/grants/monitor`, { method: "POST" });
+      await fetch(`${BACKENDS[eco].url}/grants/monitor`, {
+        method: "POST",
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
       setActionMsg(`${BACKENDS[eco].name} monitor triggered.`);
-    } catch {
-      setActionMsg(`Failed to trigger ${BACKENDS[eco].name} monitor.`);
+    } catch (e: unknown) {
+      clearTimeout(timeoutId);
+      const error = e as Error & { name?: string };
+      setActionMsg(
+        error.name === "AbortError"
+          ? "Monitor request timed out."
+          : `Failed to trigger ${BACKENDS[eco].name} monitor.`,
+      );
     }
     setTimeout(() => setActionMsg(null), 4000);
   };
 
   const activateModule1 = async () => {
     setActionMsg("Activating Module 1 on Koola10…");
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
     try {
       await fetch(`${BACKENDS.koola.url}/coaching/activate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ module: 1 }),
+        signal: controller.signal,
       });
+      clearTimeout(timeoutId);
       setActionMsg("Module 1 activated.");
       fetchOne("koola", "/coaching/status", setCoaching);
-    } catch {
-      setActionMsg("Failed to activate Module 1.");
+    } catch (e: unknown) {
+      clearTimeout(timeoutId);
+      const error = e as Error & { name?: string };
+      setActionMsg(
+        error.name === "AbortError" ? "Activation timed out." : "Failed to activate Module 1.",
+      );
     }
     setTimeout(() => setActionMsg(null), 4000);
   };
 
   // Combined financial values
-  const balanceK = Number(financial.koola.data?.balance ?? financial.koola.data?.current_balance ?? 0);
-  const balanceO = Number(financial.oracle.data?.balance ?? financial.oracle.data?.current_balance ?? 0);
+  const balanceK = Number(
+    financial.koola.data?.balance ?? financial.koola.data?.current_balance ?? 0,
+  );
+  const balanceO = Number(
+    financial.oracle.data?.balance ?? financial.oracle.data?.current_balance ?? 0,
+  );
   const earnedK = Number(financial.koola.data?.earned ?? financial.koola.data?.total_earned ?? 0);
   const earnedO = Number(financial.oracle.data?.earned ?? financial.oracle.data?.total_earned ?? 0);
   const spentK = Number(financial.koola.data?.spent ?? financial.koola.data?.total_spent ?? 0);
@@ -219,7 +257,11 @@ function Dashboard() {
                 >
                   <span
                     className={`h-2.5 w-2.5 rounded-full ${
-                      ok === null ? "bg-gray-300 animate-pulse" : ok ? "bg-emerald-400" : "bg-red-500"
+                      ok === null
+                        ? "bg-gray-300 animate-pulse"
+                        : ok
+                          ? "bg-emerald-400"
+                          : "bg-red-500"
                     }`}
                   />
                   {BACKENDS[eco].name}
@@ -270,7 +312,9 @@ function Dashboard() {
                       ) : s.error ? (
                         <div className="text-red-700 text-sm mt-2">Unavailable</div>
                       ) : (
-                        <div className="mt-1 text-2xl font-semibold text-indigo-950">{fmt(bal)}</div>
+                        <div className="mt-1 text-2xl font-semibold text-indigo-950">
+                          {fmt(bal)}
+                        </div>
                       )}
                     </Glass>
                   );
@@ -312,7 +356,7 @@ function Dashboard() {
                     <ErrorBox
                       msg={s.error}
                       onRetry={() =>
-                        fetchOne(eco, "/swarm/revenue", setRevenue, (raw) =>
+                        fetchOne(eco, "/swarm/revenue", setRevenue, (raw: any) =>
                           Array.isArray(raw) ? raw : raw?.revenue || raw?.data || [],
                         )
                       }
@@ -431,7 +475,7 @@ function Dashboard() {
                     <ErrorBox
                       msg={s.error}
                       onRetry={() =>
-                        fetchOne(eco, "/swarm/report", setReport, (raw) =>
+                        fetchOne(eco, "/swarm/report", setReport, (raw: any) =>
                           typeof raw === "string"
                             ? raw
                             : raw?.report || raw?.markdown || JSON.stringify(raw, null, 2),
@@ -464,10 +508,15 @@ function Dashboard() {
                 (s.data
                   ? Array.from({ length: 7 }).map((_, i) => ({
                       id: i + 1,
-                      activated: s.data?.[`module_${i + 1}`] ?? s.data?.active_modules?.includes(i + 1) ?? false,
+                      activated:
+                        s.data?.[`module_${i + 1}`] ??
+                        s.data?.active_modules?.includes(i + 1) ??
+                        false,
                     }))
                   : []);
-              const activated = modules.filter((m) => m.activated || m.active || m.status === "active").length;
+              const activated = modules.filter(
+                (m) => m.activated || m.active || m.status === "active",
+              ).length;
               const pct = modules.length ? (activated / modules.length) * 100 : 0;
               return (
                 <Glass key={eco}>
@@ -556,9 +605,7 @@ function Dashboard() {
                 Activate Module 1
               </Button>
             </div>
-            {actionMsg && (
-              <div className="mt-3 text-sm text-indigo-900/80">{actionMsg}</div>
-            )}
+            {actionMsg && <div className="mt-3 text-sm text-indigo-900/80">{actionMsg}</div>}
           </Glass>
         </section>
 
