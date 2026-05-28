@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { MessageCircle, X, Send, Loader2 } from "lucide-react";
+import { MessageCircle, X, Send, Loader2, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
 
 type Msg = { role: "user" | "nova"; content: string };
 
-const KOOLA = "https://koola10.fly.dev";
+const TTS_URL = "https://koola10-tts.fly.dev/tts";
 
 export function NovaChat() {
   const [open, setOpen] = useState(false);
@@ -19,23 +20,69 @@ export function NovaChat() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, loading, open]);
 
+  const playTTS = async (text: string) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+    try {
+      const res = await fetch(TTS_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, voice: "nova" }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!res.ok) throw new Error("TTS failed");
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      await audio.play();
+    } catch (e: unknown) {
+      clearTimeout(timeoutId);
+      console.error("TTS error:", e);
+      if (e instanceof Error && e.name === "AbortError") {
+        toast.error("TTS request timed out");
+      }
+    }
+  };
+
   const send = async () => {
     const prompt = input.trim();
     if (!prompt || loading) return;
     setMessages((m) => [...m, { role: "user", content: prompt }]);
     setInput("");
     setLoading(true);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
     try {
-      const res = await fetch(`${KOOLA}/ai/chat`, {
+      const res = await fetch("/api/nova-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt }),
+        signal: controller.signal,
       });
+
+      clearTimeout(timeoutId);
+
       const data = await res.json().catch(() => ({}));
       const reply =
         data.response || data.reply || data.message || data.text || JSON.stringify(data);
-      setMessages((m) => [...m, { role: "nova", content: String(reply) }]);
-    } catch (e) {
+
+      const replyText = String(reply);
+      setMessages((m) => [...m, { role: "nova", content: replyText }]);
+
+      // Automatically play TTS
+      playTTS(replyText);
+    } catch (e: unknown) {
+      clearTimeout(timeoutId);
+      if (e instanceof Error && e.name === "AbortError") {
+        toast.error("Nova chat request timed out");
+      }
       setMessages((m) => [
         ...m,
         { role: "nova", content: "Sorry — I couldn't reach Koola10 just now." },
@@ -65,13 +112,22 @@ export function NovaChat() {
             {messages.map((m, i) => (
               <div
                 key={i}
-                className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap ${
+                className={`group relative max-w-[85%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap ${
                   m.role === "user"
                     ? "ml-auto bg-indigo-950 text-white"
                     : "bg-white/70 text-indigo-950 border border-white/60"
                 }`}
               >
                 {m.content}
+                {m.role === "nova" && (
+                  <button
+                    onClick={() => playTTS(m.content)}
+                    className="absolute -right-8 top-1/2 -translate-y-1/2 p-1 text-indigo-950/50 hover:text-indigo-950 opacity-0 group-hover:opacity-100 transition"
+                    title="Play message"
+                  >
+                    <Volume2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             ))}
             {loading && (
