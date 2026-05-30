@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 
 type Msg = { role: "user" | "nova"; content: string };
 
-const KOOLA = "https://koola10.fly.dev";
+const KOOLA = import.meta.env.VITE_KOOLA10_URL || "https://koola10.fly.dev";
 
 export function NovaChat() {
   const [open, setOpen] = useState(false);

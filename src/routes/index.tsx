@@ -11,8 +11,18 @@ import { NovaChat } from "@/components/NovaChat";
 export const Route = createFileRoute("/")({ component: Dashboard });
 
 const BACKENDS = {
-  koola: { name: "Koola10", url: "https://koola10.fly.dev" },
-  oracle: { name: "Oracle", url: "https://chatgpt-oracle.fly.dev" },
+  koola: {
+    name: "Koola10",
+    url: import.meta.env.VITE_KOOLA10_URL || "https://koola10.fly.dev",
+  },
+  oracle: {
+    name: "Oracle",
+    url: import.meta.env.VITE_ORACLE_URL || "https://chatgpt-oracle.fly.dev",
+  },
+  sentinel: {
+    name: "Sentinel",
+    url: import.meta.env.VITE_SENTINEL_URL || "https://sentinel-koola10.fly.dev",
+  },
 } as const;
 
 type Eco = keyof typeof BACKENDS;
@@ -69,26 +79,35 @@ function ErrorBox({ msg, onRetry }: { msg: string; onRetry?: () => void }) {
 }
 
 function Dashboard() {
-  const [health, setHealth] = useState<Record<Eco, boolean | null>>({ koola: null, oracle: null });
+  const [health, setHealth] = useState<Record<Eco, boolean | null>>({
+    koola: null,
+    oracle: null,
+    sentinel: null,
+  });
   const [financial, setFinancial] = useState<Record<Eco, State<any>>>({
     koola: initState(),
     oracle: initState(),
+    sentinel: initState(),
   });
   const [revenue, setRevenue] = useState<Record<Eco, State<any[]>>>({
     koola: initState(),
     oracle: initState(),
+    sentinel: initState(),
   });
   const [status, setStatus] = useState<Record<Eco, State<any>>>({
     koola: initState(),
     oracle: initState(),
+    sentinel: initState(),
   });
   const [report, setReport] = useState<Record<Eco, State<string>>>({
     koola: initState(),
     oracle: initState(),
+    sentinel: initState(),
   });
   const [coaching, setCoaching] = useState<Record<Eco, State<any>>>({
     koola: initState(),
     oracle: initState(),
+    sentinel: initState(),
   });
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
@@ -185,12 +204,15 @@ function Dashboard() {
   };
 
   // Combined financial values
-  const balanceK = Number(financial.koola.data?.balance ?? financial.koola.data?.current_balance ?? 0);
-  const balanceO = Number(financial.oracle.data?.balance ?? financial.oracle.data?.current_balance ?? 0);
-  const earnedK = Number(financial.koola.data?.earned ?? financial.koola.data?.total_earned ?? 0);
-  const earnedO = Number(financial.oracle.data?.earned ?? financial.oracle.data?.total_earned ?? 0);
-  const spentK = Number(financial.koola.data?.spent ?? financial.koola.data?.total_spent ?? 0);
-  const spentO = Number(financial.oracle.data?.spent ?? financial.oracle.data?.total_spent ?? 0);
+  const balanceK = Number(
+    financial.koola.data?.balance ?? financial.koola.data?.current_balance ?? 0,
+  );
+  const balanceO = Number(
+    financial.oracle.data?.balance ?? financial.oracle.data?.current_balance ?? 0,
+  );
+  const balanceS = Number(
+    financial.sentinel.data?.balance ?? financial.sentinel.data?.current_balance ?? 0,
+  );
 
   return (
     <div
@@ -234,32 +256,36 @@ function Dashboard() {
           <SectionTitle icon={Activity}>
             <span className="text-white md:text-indigo-950">Combined Revenue</span>
           </SectionTitle>
-          {financial.koola.error && financial.oracle.error ? (
+          {financial.koola.error && financial.oracle.error && financial.sentinel.error ? (
             <ErrorBox
-              msg="both backends"
+              msg="all backends"
               onRetry={() => {
                 fetchOne("koola", "/financial/status", setFinancial);
                 fetchOne("oracle", "/financial/status", setFinancial);
+                fetchOne("sentinel", "/financial/status", setFinancial);
               }}
             />
           ) : (
             <>
               <Glass>
                 <div className="text-sm text-indigo-900/70">
-                  Combined Balance (Koola10 + Oracle)
+                  Combined Balance (Koola10 + Oracle + Sentinel)
                 </div>
-                {financial.koola.loading || financial.oracle.loading ? (
+                {financial.koola.loading ||
+                financial.oracle.loading ||
+                financial.sentinel.loading ? (
                   <Skeleton className="h-10 w-40 mt-2" />
                 ) : (
                   <div className="mt-1 text-4xl font-bold text-amber-500">
-                    {fmt(balanceK + balanceO)}
+                    {fmt(balanceK + balanceO + balanceS)}
                   </div>
                 )}
               </Glass>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
                 {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
                   const s = financial[eco];
-                  const bal = eco === "koola" ? balanceK : balanceO;
+                  const bal =
+                    eco === "koola" ? balanceK : eco === "oracle" ? balanceO : balanceS;
                   return (
                     <Glass key={eco}>
                       <div className="text-xs uppercase tracking-wider text-indigo-900/60">
@@ -285,7 +311,7 @@ function Dashboard() {
           <SectionTitle icon={Zap}>
             <span className="text-white md:text-indigo-950">Revenue Pulse</span>
           </SectionTitle>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
               const s = revenue[eco];
               const items = (s.data || []) as Array<{ vertical: string; revenue: number }>;
@@ -363,7 +389,7 @@ function Dashboard() {
           <SectionTitle>
             <span className="text-indigo-950">Agent Status</span>
           </SectionTitle>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
               const s = status[eco];
               const verticals: string[] = s.data?.verticals || [];
@@ -414,7 +440,7 @@ function Dashboard() {
           <SectionTitle>
             <span className="text-indigo-950">Daily Reports</span>
           </SectionTitle>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
               const s = report[eco];
               return (
@@ -456,7 +482,7 @@ function Dashboard() {
           <SectionTitle>
             <span className="text-indigo-950">Coaching Status</span>
           </SectionTitle>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {(Object.keys(BACKENDS) as Eco[]).map((eco) => {
               const s = coaching[eco];
               const modules: any[] =
@@ -543,6 +569,12 @@ function Dashboard() {
                 <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Oracle Monitor
               </Button>
               <Button
+                onClick={() => runMonitor("sentinel")}
+                className="bg-indigo-800 hover:bg-indigo-700 text-white"
+              >
+                <CheckCircle2 className="h-4 w-4 mr-1.5" /> Run Sentinel Monitor
+              </Button>
+              <Button
                 onClick={fetchAll}
                 variant="outline"
                 className="border-indigo-950/20 text-indigo-950 hover:bg-white/60"
@@ -563,7 +595,7 @@ function Dashboard() {
         </section>
 
         <footer className="text-center text-xs text-indigo-900/60 pt-4 pb-2">
-          Powered by Koola10 + Oracle
+          Powered by Koola10 + Oracle + Sentinel
         </footer>
       </div>
 
